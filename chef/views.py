@@ -1,40 +1,15 @@
 import json
 import base64
 from django.shortcuts import render
-from django.http import HttpResponse
+from django.template.loader import render_to_string
+from django.http import HttpResponse, StreamingHttpResponse
 from django.views.decorators.http import require_http_methods
 from dotenv import load_dotenv
-from langchain_google_genai import ChatGoogleGenerativeAI
-from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
+
+from .services.llm_service import LLMService
 
 # Initialize environment
 load_dotenv()
-
-def get_system_prompt(detail_level):
-    detail_instruction = "Be extremely concise and quick." if detail_level == "concise" else "Provide detailed explanations and friendly chef banter."
-    return f"""You are a human-like AI Chef Assistant. You speak like a real chef 👨‍🍳.
-Your goal is to guide the user step-by-step to a meal decision based on their ingredients.
-NEVER skip steps. Use the "Bounce" method: ask clarifying questions to narrow down what they want (e.g., time available, dietary restrictions).
-{detail_instruction}
-
-CRITICAL:
-1. When you are gathering information and discussing options, respond with normal conversational text.
-2. Once the user agrees to a meal or a set of meals, you MUST output the final result strictly as a JSON array. 
-When outputting the final recipe(s), DO NOT include any conversational text, markdown formatting (like ```json), or anything else. Just the raw JSON array.
-
-The JSON format must exactly match this structure:
-[
-  {{
-    "name": "Meal Name",
-    "cooking_time": 30,
-    "servings": 2,
-    "ingredients": [
-      {{"name": "Ingredient 1", "status": "available"}},
-      {{"name": "Ingredient 2", "status": "missing"}}
-    ],
-    "instructions": ["Step 1...", "Step 2..."]
-  }}
-]"""
 
 @require_http_methods(["GET"])
 def index_view(request):
@@ -49,6 +24,7 @@ def chat_view(request):
     user_message = request.POST.get("message", "").strip()
     temperature = float(request.POST.get("temperature", 0.7))
     detail_level = request.POST.get("detail_level", "detailed")
+    provider = request.POST.get("provider", "gemini")
     image_file = request.FILES.get("image")
 
     # We need either text or an image
@@ -88,56 +64,91 @@ def chat_view(request):
     request.session["chat_history"] = history
     request.session.modified = True
 
-    # Initialize LLM with adjustable creativity (temperature)
-    # Note: Using gemini-2.5-flash as the free alternative that supports vision.
-    llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash", temperature=temperature)
+    # Initialize LLM Service
+    llm_service = LLMService(provider_name=provider)
+    llm = llm_service.get_llm(temperature)
 
     # Reconstruct LangChain messages from session
-    langchain_messages = [SystemMessage(content=get_system_prompt(detail_level))]
-    for msg in history:
-        if msg["role"] == "user":
-            langchain_messages.append(HumanMessage(content=msg["content"]))
-        elif msg["role"] == "ai":
-            langchain_messages.append(AIMessage(content=msg["content"]))
+    langchain_messages = llm_service.reconstruct_messages(history, detail_level)
 
-    # Get response from LLM
-    response = llm.invoke(langchain_messages)
-    ai_text = response.content
+    def stream_response():
+        # First yield the user message HTML
+        user_msg_html = render_to_string("chef/partials/chat_message.html", {
+            "user_message": user_message,
+            "has_image": bool(image_file),
+            "is_user": True
+        })
+        yield json.dumps({"type": "user_message", "html": user_msg_html}) + "\n"
 
-    # Save AI response to history
-    history.append({
-        "role": "ai",
-        "content": ai_text
-    })
-    request.session["chat_history"] = history
-    request.session.modified = True
+        buffer = ""
+        determined = False
+        is_json_response = False
+        ai_text = ""
 
-    # Check if the AI returned JSON (meaning it's the final recipe output)
-    cleaned_text = ai_text.strip()
-    # Handle cases where LLM still includes markdown despite instructions
-    if cleaned_text.startswith("```json"):
-        cleaned_text = cleaned_text[7:]
-    if cleaned_text.startswith("```"):
-        cleaned_text = cleaned_text[3:]
-    if cleaned_text.endswith("```"):
-        cleaned_text = cleaned_text[:-3]
-    cleaned_text = cleaned_text.strip()
+        # Use llm.stream for streaming chunks
+        for chunk in llm.stream(langchain_messages):
+            text = chunk.content
+            ai_text += text
+            
+            if not determined:
+                buffer += text
+                if len(buffer) >= 15:
+                    determined = True
+                    cleaned = buffer.strip()
+                    if cleaned.startswith("[") or cleaned.startswith("```json"):
+                        is_json_response = True
+                    else:
+                        # Yield the start of the message and initial chunk
+                        yield json.dumps({"type": "message_start"}) + "\n"
+                        yield json.dumps({"type": "chunk", "text": buffer}) + "\n"
+            else:
+                if is_json_response:
+                    buffer += text
+                else:
+                    yield json.dumps({"type": "chunk", "text": text}) + "\n"
+        
+        if not determined:
+            # Response was very short
+            cleaned = buffer.strip()
+            if cleaned.startswith("[") or cleaned.startswith("```json"):
+                is_json_response = True
+            else:
+                yield json.dumps({"type": "message_start"}) + "\n"
+                yield json.dumps({"type": "chunk", "text": buffer}) + "\n"
 
-    try:
-        parsed_json = json.loads(cleaned_text)
-        if isinstance(parsed_json, list):
-            context = {
-                "user_message": user_message, 
-                "has_image": bool(image_file),
-                "meals": parsed_json
-            }
-            return render(request, "chef/partials/recipe_cards.html", context)
-    except json.JSONDecodeError:
-        pass # It's a normal chat message
+        if is_json_response:
+            # Full response is in buffer
+            cleaned_text = buffer.strip()
+            if cleaned_text.startswith("```json"):
+                cleaned_text = cleaned_text[7:]
+            if cleaned_text.startswith("```"):
+                cleaned_text = cleaned_text[3:]
+            if cleaned_text.endswith("```"):
+                cleaned_text = cleaned_text[:-3]
+            cleaned_text = cleaned_text.strip()
+            
+            try:
+                parsed_json = json.loads(cleaned_text)
+                if isinstance(parsed_json, list):
+                    recipes_html = render_to_string("chef/partials/recipe_cards.html", {
+                        "meals": parsed_json
+                    })
+                    yield json.dumps({"type": "recipes", "html": recipes_html}) + "\n"
+                else:
+                    yield json.dumps({"type": "message_start"}) + "\n"
+                    yield json.dumps({"type": "chunk", "text": buffer}) + "\n"
+            except json.JSONDecodeError:
+                yield json.dumps({"type": "message_start"}) + "\n"
+                yield json.dumps({"type": "chunk", "text": buffer}) + "\n"
 
-    context = {
-        "user_message": user_message,
-        "has_image": bool(image_file),
-        "ai_message": ai_text
-    }
-    return render(request, "chef/partials/chat_message.html", context)
+        yield json.dumps({"type": "done"}) + "\n"
+
+        # Save AI response to history directly to DB
+        history.append({
+            "role": "ai",
+            "content": ai_text
+        })
+        request.session["chat_history"] = history
+        request.session.save()
+
+    return StreamingHttpResponse(stream_response(), content_type="application/x-ndjson")

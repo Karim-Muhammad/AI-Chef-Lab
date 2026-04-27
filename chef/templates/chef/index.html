@@ -9,6 +9,8 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- HTMX -->
     <script src="https://unpkg.com/htmx.org@1.9.11"></script>
+    <!-- Marked JS -->
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
     <!-- FontAwesome -->
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
     
@@ -50,6 +52,15 @@
         <div class="p-6 flex-1 overflow-y-auto">
             <h2 class="text-xs uppercase tracking-wider text-slate-400 font-semibold mb-4"><i class="fa-solid fa-sliders mr-2"></i> Chef Settings</h2>
             
+            <!-- AI Provider -->
+            <div class="mb-6">
+                <label class="block text-sm mb-2 text-slate-300">AI Provider</label>
+                <select name="provider" form="chat-form" class="w-full bg-slate-800 border border-slate-600 text-slate-200 text-sm rounded-lg focus:ring-emerald-500 focus:border-emerald-500 block p-2.5">
+                    <option value="gemini" selected>Google Gemini</option>
+                    <option value="openai">OpenAI (ChatGPT)</option>
+                </select>
+            </div>
+
             <!-- Creativity Slider -->
             <div class="mb-6">
                 <label class="flex justify-between text-sm mb-2 text-slate-300">
@@ -127,10 +138,6 @@
         <!-- Input Area -->
         <div class="p-4 md:p-6 glass-panel border-t">
             <form id="chat-form" class="max-w-4xl mx-auto relative flex items-end gap-2"
-                  hx-post="/chat/" 
-                  hx-target="#chat-messages" 
-                  hx-swap="beforeend"
-                  hx-indicator="#loading-indicator"
                   enctype="multipart/form-data">
                 
                 {% csrf_token %}
@@ -192,16 +199,97 @@
             container.classList.add('hidden');
         }
 
-        // Clear textarea after HTMX request
-        document.body.addEventListener('htmx:afterRequest', function(evt) {
-            if(evt.detail.successful) {
-                const textarea = document.querySelector('textarea[name="message"]');
-                textarea.value = '';
-                textarea.style.height = '52px';
-                clearImage();
-                // Scroll to bottom
-                const container = document.getElementById('chat-container');
-                container.scrollTop = container.scrollHeight;
+        // Custom JS to handle streaming
+        const chatForm = document.getElementById('chat-form');
+        const chatMessages = document.getElementById('chat-messages');
+        const loadingIndicator = document.getElementById('loading-indicator');
+        const chatContainer = document.getElementById('chat-container');
+        
+        // Hide loading initially
+        loadingIndicator.classList.remove('htmx-indicator');
+        loadingIndicator.style.display = 'none';
+
+        chatForm.addEventListener('submit', async function(e) {
+            e.preventDefault();
+            
+            loadingIndicator.style.display = 'flex';
+            
+            const formData = new FormData(chatForm);
+            const textarea = document.querySelector('textarea[name="message"]');
+            textarea.value = '';
+            textarea.style.height = '52px';
+            clearImage();
+
+            try {
+                const response = await fetch('/chat/', {
+                    method: 'POST',
+                    body: formData,
+                    headers: {
+                        'X-CSRFToken': document.querySelector('[name=csrfmiddlewaretoken]').value
+                    }
+                });
+
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder("utf-8");
+
+                let buffer = "";
+                let currentMessageElement = null;
+                let currentMarkdownText = "";
+
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+                    
+                    buffer += decoder.decode(value, {stream: true});
+                    let lines = buffer.split("\n");
+                    buffer = lines.pop(); // keep last partial line
+
+                    for (let line of lines) {
+                        if (!line.trim()) continue;
+                        try {
+                            const data = JSON.parse(line);
+                            
+                            if (data.type === 'user_message') {
+                                chatMessages.insertAdjacentHTML('beforeend', data.html);
+                                chatContainer.scrollTop = chatContainer.scrollHeight;
+                            } 
+                            else if (data.type === 'message_start') {
+                                const aiHtml = `
+                                <div class="flex max-w-3xl items-start gap-4 mb-6 animate-fade-in-up">
+                                    <div class="w-10 h-10 rounded-full bg-emerald-500/20 flex items-center justify-center shrink-0 border border-emerald-500/30 text-emerald-400">
+                                        <i class="fa-solid fa-robot"></i>
+                                    </div>
+                                    <div class="bg-slate-800 border border-slate-700 rounded-2xl p-5 shadow-sm text-slate-200 markdown-body ai-message-content w-full" style="overflow-wrap: break-word;">
+                                    </div>
+                                </div>`;
+                                chatMessages.insertAdjacentHTML('beforeend', aiHtml);
+                                const contents = chatMessages.querySelectorAll('.ai-message-content');
+                                currentMessageElement = contents[contents.length - 1];
+                                currentMarkdownText = "";
+                            }
+                            else if (data.type === 'chunk') {
+                                currentMarkdownText += data.text;
+                                if (currentMessageElement) {
+                                    currentMessageElement.innerHTML = marked.parse(currentMarkdownText);
+                                }
+                                chatContainer.scrollTop = chatContainer.scrollHeight;
+                            }
+                            else if (data.type === 'recipes') {
+                                chatMessages.insertAdjacentHTML('beforeend', data.html);
+                                chatContainer.scrollTop = chatContainer.scrollHeight;
+                            }
+                            else if (data.type === 'done') {
+                                loadingIndicator.style.display = 'none';
+                            }
+                        } catch(err) {
+                            console.error("Error parsing JSON line", err, line);
+                        }
+                    }
+                }
+            } catch (err) {
+                console.error("Fetch error:", err);
+            } finally {
+                loadingIndicator.style.display = 'none';
             }
         });
     </script>
