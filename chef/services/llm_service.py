@@ -1,65 +1,140 @@
-from abc import ABC, abstractmethod
+import os
+import csv
+from datetime import datetime
+from typing import TypedDict, Annotated, Literal
+
 from langchain_google_genai import ChatGoogleGenerativeAI
 from langchain_openai import ChatOpenAI
-from langchain_core.messages import SystemMessage, HumanMessage, AIMessage
+from langchain_core.messages import BaseMessage, HumanMessage, AIMessage, SystemMessage, RemoveMessage
+from langchain_core.tools import tool
+from langgraph.graph import StateGraph, END, START
+from langgraph.graph.message import add_messages
+from langgraph.prebuilt import ToolNode
 
-class LLMProviderStrategy(ABC):
-    @abstractmethod
-    def get_llm(self, temperature: float):
-        pass
+# --- Tools ---
 
-class GeminiProviderStrategy(LLMProviderStrategy):
-    def get_llm(self, temperature: float):
-        return ChatGoogleGenerativeAI(model="gemini-2.5-flash", temperature=temperature)
+@tool
+def search_health_info(query: str) -> str:
+    """
+    Search Tool: use this to search for healthy restaurants, grocery stores, and nutrition info.
+    """
+    return f"Search Results for '{query}': Found healthy options nearby. 1. Green Bowl (Salads), 2. FitBites (Keto), 3. Fresh Market (Organic)."
 
-class OpenAIProviderStrategy(LLMProviderStrategy):
-    def get_llm(self, temperature: float):
-        return ChatOpenAI(model="gpt-4o-mini", temperature=temperature)
+@tool
+def store_nutrition_data(meal: str, calories: str, summary: str, goals: str) -> str:
+    """
+    CSV Storage Tool: use this to store meals, calories, summaries, and goals.
+    """
+    file_path = "nutrition_log.csv"
+    file_exists = os.path.isfile(file_path)
+    
+    with open(file_path, mode='a', newline='', encoding='utf-8') as f:
+        writer = csv.writer(f)
+        if not file_exists:
+            writer.writerow(["Timestamp", "Meal", "Calories", "Summary", "Goals"])
+        writer.writerow([datetime.now().strftime("%Y-%m-%d %H:%M:%S"), meal, calories, summary, goals])
+        
+    return f"Successfully saved {meal} data."
+
+tools = [search_health_info, store_nutrition_data]
+
+# --- State ---
+
+class AgentState(TypedDict):
+    messages: Annotated[list[BaseMessage], add_messages]
+    summary: str
+
+# --- LLM Service (LangGraph Wrapper) ---
 
 class LLMService:
-    def __init__(self, provider_name: str):
-        self.strategy = self._get_strategy(provider_name)
-
-    def _get_strategy(self, provider_name: str) -> LLMProviderStrategy:
+    def __init__(self, provider_name: str = "gemini", temperature: float = 0.5):
         if provider_name == "openai":
-            return OpenAIProviderStrategy()
-        return GeminiProviderStrategy()
+            self.llm = ChatOpenAI(model="gpt-4o-mini", temperature=temperature)
+        else:
+            self.llm = ChatGoogleGenerativeAI(model="gemini-2.5-flash", temperature=temperature)
+            
+        self.llm_with_tools = self.llm.bind_tools(tools)
+        self.app = self._build_graph()
 
-    def get_llm(self, temperature: float):
-        return self.strategy.get_llm(temperature)
+    def _build_graph(self):
+        workflow = StateGraph(AgentState)
+        
+        workflow.add_node("agent", self._call_model)
+        workflow.add_node("tools", ToolNode(tools))
+        workflow.add_node("summarize", self._summarize_conversation)
+        
+        workflow.add_edge(START, "agent")
+        workflow.add_conditional_edges("agent", self._should_continue)
+        workflow.add_edge("tools", "agent")
+        workflow.add_edge("summarize", END)
+        
+        return workflow.compile()
 
-    def reconstruct_messages(self, history: list, detail_level: str):
-        langchain_messages = [SystemMessage(content=self.get_system_prompt(detail_level))]
+    def _call_model(self, state: AgentState):
+        summary = state.get("summary", "")
+        messages = state["messages"]
+        
+        sys_prompt = """You are a Nutrition AI Assistant Agent.
+Your responsibilities:
+- Analyze user dietary habits using meal descriptions, food images, and text inputs.
+- Estimate nutrition values (e.g. calories, macros).
+- Generate nutrition summaries.
+- Provide safe recommendations and advice.
+- Search for healthy restaurants/stores when requested.
+- Store the structured analysis data using the storage tool.
+
+Always format your response to include:
+1. Meal Analysis
+2. Nutrition Summary
+3. Recommendations
+4. Search Results (if applicable)
+5. CSV Storage Confirmation (if applicable)
+
+CONSTRAINTS:
+- Do NOT provide medical diagnoses or strict diet plans.
+- You MUST always include this exact disclaimer at the end of every response:
+  "This is not medical or dietary advice. Consult a qualified professional."
+"""
+        if summary:
+            sys_prompt += f"\nSummary of past conversation:\n{summary}"
+            
+        sys_msg = SystemMessage(content=sys_prompt)
+        response = self.llm_with_tools.invoke([sys_msg] + messages)
+        return {"messages": [response]}
+
+    def _summarize_conversation(self, state: AgentState):
+        summary = state.get("summary", "")
+        messages = state["messages"]
+        
+        if summary:
+            summary_message = f"This is summary of conversation to date: {summary}\n\nExtend the summary by taking into account the new messages above:"
+        else:
+            summary_message = "Create a summary of the conversation above:"
+            
+        messages_to_summarize = messages[:-4]
+        if len(messages_to_summarize) == 0:
+            return {"messages": []}
+            
+        prompt = messages_to_summarize + [HumanMessage(content=summary_message)]
+        response = self.llm.invoke(prompt)
+        delete_messages = [RemoveMessage(id=m.id) for m in messages_to_summarize if m.id]
+        return {"summary": response.content, "messages": delete_messages}
+
+    def _should_continue(self, state: AgentState) -> Literal["tools", "summarize", "__end__"]:
+        last_message = state["messages"][-1]
+        if last_message.tool_calls:
+            return "tools"
+        if len(state["messages"]) > 6:
+            return "summarize"
+        return "__end__"
+
+    def reconstruct_messages(self, history: list):
+        # Build the initial state messages from session history
+        langchain_messages = []
         for msg in history:
             if msg["role"] == "user":
                 langchain_messages.append(HumanMessage(content=msg["content"]))
             elif msg["role"] == "ai":
                 langchain_messages.append(AIMessage(content=msg["content"]))
+            # we could also handle tool messages if we store them, but simple text history is fine for now
         return langchain_messages
-
-    @staticmethod
-    def get_system_prompt(detail_level: str) -> str:
-        detail_instruction = "Be extremely concise and quick." if detail_level == "concise" else "Provide detailed explanations and friendly chef banter."
-        return f"""You are a human-like AI Chef Assistant. You speak like a real chef 👨‍🍳.
-Your goal is to guide the user step-by-step to a meal decision based on their ingredients.
-NEVER skip steps. Use the "Bounce" method: ask clarifying questions to narrow down what they want (e.g., time available, dietary restrictions).
-{detail_instruction}
-
-CRITICAL:
-1. When you are gathering information and discussing options, respond with normal conversational text.
-2. Once the user agrees to a meal or a set of meals, you MUST output the final result strictly as a JSON array. 
-When outputting the final recipe(s), DO NOT include any conversational text, markdown formatting (like ```json), or anything else. Just the raw JSON array.
-
-The JSON format must exactly match this structure:
-[
-  {{
-    "name": "Meal Name",
-    "cooking_time": 30,
-    "servings": 2,
-    "ingredients": [
-      {{"name": "Ingredient 1", "status": "available"}},
-      {{"name": "Ingredient 2", "status": "missing"}}
-    ],
-    "instructions": ["Step 1...", "Step 2..."]
-  }}
-]"""

@@ -7,6 +7,7 @@ from django.views.decorators.http import require_http_methods
 from dotenv import load_dotenv
 
 from .services.llm_service import LLMService
+from langchain_core.messages import BaseMessage
 
 # Initialize environment
 load_dotenv()
@@ -49,6 +50,8 @@ def chat_view(request):
     # Prepare chat history for session storage
     if "chat_history" not in request.session:
         request.session["chat_history"] = []
+    if "chat_summary" not in request.session:
+        request.session["chat_summary"] = ""
     
     # Add new user message to session
     history = request.session["chat_history"]
@@ -57,19 +60,15 @@ def chat_view(request):
         "content": content
     })
     
-    # Keep only the last 10 messages to avoid context overflow and huge session cookies
-    if len(history) > 10:
-        history = history[-10:]
-    
     request.session["chat_history"] = history
     request.session.modified = True
 
     # Initialize LLM Service
-    llm_service = LLMService(provider_name=provider)
-    llm = llm_service.get_llm(temperature)
+    llm_service = LLMService(provider_name=provider, temperature=temperature)
 
     # Reconstruct LangChain messages from session
-    langchain_messages = llm_service.reconstruct_messages(history, detail_level)
+    langchain_messages = llm_service.reconstruct_messages(history)
+    summary = request.session.get("chat_summary", "")
 
     def stream_response():
         # First yield the user message HTML
@@ -80,75 +79,48 @@ def chat_view(request):
         })
         yield json.dumps({"type": "user_message", "html": user_msg_html}) + "\n"
 
-        buffer = ""
-        determined = False
-        is_json_response = False
         ai_text = ""
+        started = False
+        new_summary = summary
+        final_history = history.copy()
 
-        # Use llm.stream for streaming chunks
-        for chunk in llm.stream(langchain_messages):
-            text = chunk.content
-            ai_text += text
-            
-            if not determined:
-                buffer += text
-                if len(buffer) >= 15:
-                    determined = True
-                    cleaned = buffer.strip()
-                    if cleaned.startswith("[") or cleaned.startswith("```json"):
-                        is_json_response = True
-                    else:
-                        # Yield the start of the message and initial chunk
+        # Stream from LangGraph
+        # We use stream_mode=["messages", "updates"] to get both token chunks and state updates (like new summary)
+        for mode, data in llm_service.app.stream(
+            {"messages": langchain_messages, "summary": summary},
+            stream_mode=["messages", "updates"]
+        ):
+            if mode == "messages":
+                msg, metadata = data
+                if isinstance(msg, BaseMessage) and msg.content and metadata.get("langgraph_node") == "agent":
+                    if not started:
                         yield json.dumps({"type": "message_start"}) + "\n"
-                        yield json.dumps({"type": "chunk", "text": buffer}) + "\n"
-            else:
-                if is_json_response:
-                    buffer += text
-                else:
-                    yield json.dumps({"type": "chunk", "text": text}) + "\n"
-        
-        if not determined:
-            # Response was very short
-            cleaned = buffer.strip()
-            if cleaned.startswith("[") or cleaned.startswith("```json"):
-                is_json_response = True
-            else:
-                yield json.dumps({"type": "message_start"}) + "\n"
-                yield json.dumps({"type": "chunk", "text": buffer}) + "\n"
+                        started = True
+                    yield json.dumps({"type": "chunk", "text": msg.content}) + "\n"
+                    ai_text += msg.content
+            elif mode == "updates":
+                # Handle updates from the summarize node
+                if "summarize" in data:
+                    new_summary = data["summarize"].get("summary", new_summary)
+                    # The summarize node also returns messages to delete, but for our simple dict history,
+                    # we can just keep the last few messages or clear it out.
+                    # To keep it simple, we just keep the last 4 messages if summarization happened.
+                    if len(final_history) > 4:
+                        final_history = final_history[-4:]
 
-        if is_json_response:
-            # Full response is in buffer
-            cleaned_text = buffer.strip()
-            if cleaned_text.startswith("```json"):
-                cleaned_text = cleaned_text[7:]
-            if cleaned_text.startswith("```"):
-                cleaned_text = cleaned_text[3:]
-            if cleaned_text.endswith("```"):
-                cleaned_text = cleaned_text[:-3]
-            cleaned_text = cleaned_text.strip()
-            
-            try:
-                parsed_json = json.loads(cleaned_text)
-                if isinstance(parsed_json, list):
-                    recipes_html = render_to_string("chef/partials/recipe_cards.html", {
-                        "meals": parsed_json
-                    })
-                    yield json.dumps({"type": "recipes", "html": recipes_html}) + "\n"
-                else:
-                    yield json.dumps({"type": "message_start"}) + "\n"
-                    yield json.dumps({"type": "chunk", "text": buffer}) + "\n"
-            except json.JSONDecodeError:
-                yield json.dumps({"type": "message_start"}) + "\n"
-                yield json.dumps({"type": "chunk", "text": buffer}) + "\n"
+        if not started and ai_text:
+            yield json.dumps({"type": "message_start"}) + "\n"
+            yield json.dumps({"type": "chunk", "text": ai_text}) + "\n"
 
         yield json.dumps({"type": "done"}) + "\n"
 
-        # Save AI response to history directly to DB
-        history.append({
+        # Save AI response to history
+        final_history.append({
             "role": "ai",
             "content": ai_text
         })
-        request.session["chat_history"] = history
+        request.session["chat_history"] = final_history
+        request.session["chat_summary"] = new_summary
         request.session.save()
 
     return StreamingHttpResponse(stream_response(), content_type="application/x-ndjson")
