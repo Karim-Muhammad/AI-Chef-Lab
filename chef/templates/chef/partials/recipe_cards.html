@@ -1,0 +1,60 @@
+<!-- User Message -->
+<div class="flex justify-end mb-6 animate-fade-in-up">
+    <div class="flex max-w-3xl items-start gap-4 flex-row-reverse">
+        <div class="w-10 h-10 rounded-full bg-slate-700 flex items-center justify-center shrink-0 border border-slate-600 text-slate-300">
+            <i class="fa-solid fa-user"></i>
+        </div>
+        <div class="bg-emerald-600 text-white rounded-2xl p-4 shadow-sm">
+            {% if has_image %}
+            <div class="text-xs text-emerald-200 mb-1"><i class="fa-solid fa-image"></i> Attached Image</div>
+            {% endif %}
+            {% if user_message %}
+            <p>{{ user_message }}</p>
+            {% endif %}
+        </div>
+    </div>
+</div>
+
+<!-- AI Recipe Cards -->
+<div class="flex w-full items-start gap-4 mb-6 animate-fade-in-up">
+    <div class="w-10 h-10 rounded-full bg-emerald-500/20 flex items-center justify-center shrink-0 border border-emerald-500/30 text-emerald-400">
+        <i class="fa-solid fa-hat-chef"></i>
+    </div>
+    <div class="flex-1 w-full max-w-full overflow-hidden">
+        <div class="text-slate-300 mb-4 font-semibold text-lg">Here are your meal options! Bon Appétit! 🍽️</div>
+        <div class="grid grid-cols-1 xl:grid-cols-2 gap-6 w-full">
+            {% for meal in meals %}
+            <div class="bg-slate-800 border border-slate-700 rounded-2xl overflow-hidden shadow-lg hover:border-emerald-500/50 transition-colors">
+                <div class="p-5 border-b border-slate-700/50 bg-slate-800/50">
+                    <h3 class="text-xl font-bold text-emerald-400 mb-2">{{ meal.name }}</h3>
+                    <div class="flex gap-4 text-sm text-slate-400">
+                        <span><i class="fa-regular fa-clock mr-1"></i> {{ meal.cooking_time }} mins</span>
+                        <span><i class="fa-solid fa-user-group mr-1"></i> {{ meal.servings }} servings</span>
+                    </div>
+                </div>
+                <div class="p-5">
+                    <h4 class="text-sm font-semibold text-slate-300 mb-3 uppercase tracking-wider">Ingredients</h4>
+                    <ul class="space-y-2 mb-6">
+                        {% for item in meal.ingredients %}
+                        <li class="flex justify-between items-center text-sm">
+                            <span class="text-slate-300">{{ item.name }}</span>
+                            {% if item.status == "available" %}
+                            <span class="px-2 py-1 rounded-md bg-emerald-500/20 text-emerald-400 text-xs font-medium">Available</span>
+                            {% else %}
+                            <span class="px-2 py-1 rounded-md bg-amber-500/20 text-amber-400 text-xs font-medium">Missing</span>
+                            {% endif %}
+                        </li>
+                        {% endfor %}
+                    </ul>
+                    <h4 class="text-sm font-semibold text-slate-300 mb-3 uppercase tracking-wider">Instructions</h4>
+                    <ol class="space-y-3 list-decimal list-inside text-sm text-slate-300">
+                        {% for step in meal.instructions %}
+                        <li class="pl-2 leading-relaxed marker:text-emerald-500">{{ step }}</li>
+                        {% endfor %}
+                    </ol>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+    </div>
+</div>

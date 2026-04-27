@@ -1,173 +1,209 @@
+{% load static %}
 <!DOCTYPE html>
 <html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>AI Chef Assistant</title>
-    <link
-      href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css"
-      rel="stylesheet"
-      integrity="sha384-QWTKZyjpPEjISv5WaRU9OFeRpok6YctnYmDr5pNlyT2bRjXh0JMhjY6hW+ALEwIH"
-      crossorigin="anonymous"
-    />
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- HTMX -->
+    <script src="https://unpkg.com/htmx.org@1.9.11"></script>
+    <!-- FontAwesome -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.5.1/css/all.min.css">
+    
     <style>
-      body {
-        min-height: 100vh;
-        background: linear-gradient(160deg, #f8fafc 0%, #e2e8f0 100%);
-      }
-      .hero {
-        max-width: 40rem;
-      }
-      .card {
-        border: none;
-        box-shadow: 0 0.5rem 1.25rem rgba(15, 23, 42, 0.08);
-      }
+        body {
+            background-color: #0f172a;
+            color: #f8fafc;
+        }
+        /* Custom scrollbar for chat */
+        ::-webkit-scrollbar {
+            width: 8px;
+        }
+        ::-webkit-scrollbar-track {
+            background: #1e293b; 
+        }
+        ::-webkit-scrollbar-thumb {
+            background: #475569; 
+            border-radius: 4px;
+        }
+        ::-webkit-scrollbar-thumb:hover {
+            background: #64748b; 
+        }
+        .glass-panel {
+            background: rgba(30, 41, 59, 0.7);
+            backdrop-filter: blur(10px);
+            border: 1px solid rgba(255, 255, 255, 0.1);
+        }
     </style>
-  </head>
-  <body>
-    <div class="container py-5">
-      <div class="text-center mb-4">
-        <h1 class="h2 fw-semibold text-dark">AI Chef Assistant</h1>
-        <p class="text-secondary mb-0">Tell the chef what you have, and get meal ideas with steps.</p>
-      </div>
+</head>
+<body class="h-screen flex overflow-hidden font-sans antialiased">
 
-      <div class="hero mx-auto mb-4">
-        {% csrf_token %}
-        <div class="input-group input-group-lg shadow-sm rounded-3 overflow-hidden">
-          <input
-            id="ing"
-            class="form-control border-0 px-3"
-            type="text"
-            placeholder="e.g. chicken, rice, garlic, lemon…"
-            autocomplete="off"
-          />
-          <button class="btn btn-primary px-4" type="button" id="go">Cook</button>
+    <!-- Sidebar Settings Panel -->
+    <aside class="w-80 glass-panel border-r flex flex-col transition-all duration-300 z-10 hidden md:flex">
+        <div class="p-6 flex items-center justify-center border-b border-slate-700/50">
+            <i class="fa-solid fa-hat-chef text-3xl text-emerald-400 mr-3"></i>
+            <h1 class="text-2xl font-bold bg-clip-text text-transparent bg-gradient-to-r from-emerald-400 to-cyan-400">AI Chef</h1>
         </div>
-        <p id="loading" class="text-center text-secondary small mt-3 mb-0" style="min-height: 1.4rem"></p>
-      </div>
+        
+        <div class="p-6 flex-1 overflow-y-auto">
+            <h2 class="text-xs uppercase tracking-wider text-slate-400 font-semibold mb-4"><i class="fa-solid fa-sliders mr-2"></i> Chef Settings</h2>
+            
+            <!-- Creativity Slider -->
+            <div class="mb-6">
+                <label class="flex justify-between text-sm mb-2 text-slate-300">
+                    <span>Creativity</span>
+                    <span id="temp-val" class="text-emerald-400 font-mono">0.7</span>
+                </label>
+                <input type="range" min="0.1" max="1.0" step="0.1" value="0.7" 
+                       class="w-full h-2 bg-slate-700 rounded-lg appearance-none cursor-pointer accent-emerald-500"
+                       oninput="document.getElementById('temp-val').innerText = this.value"
+                       name="temperature" form="chat-form">
+                <div class="flex justify-between text-xs text-slate-500 mt-1">
+                    <span>Strict</span>
+                    <span>Creative</span>
+                </div>
+            </div>
 
-      <div id="alert-wrap"></div>
-      <div id="cards" class="row g-4"></div>
-    </div>
+            <!-- Detail Level -->
+            <div class="mb-6">
+                <label class="block text-sm mb-2 text-slate-300">Response Detail</label>
+                <select name="detail_level" form="chat-form" class="w-full bg-slate-800 border border-slate-600 text-slate-200 text-sm rounded-lg focus:ring-emerald-500 focus:border-emerald-500 block p-2.5">
+                    <option value="concise">Concise & Quick</option>
+                    <option value="detailed" selected>Detailed Instructions</option>
+                </select>
+            </div>
+            
+            <button class="w-full py-2 px-4 bg-slate-800 hover:bg-slate-700 text-slate-300 rounded-lg transition-colors border border-slate-600 text-sm flex items-center justify-center gap-2" onclick="location.reload()">
+                <i class="fa-solid fa-broom"></i> Clear Conversation
+            </button>
+        </div>
+        
+        <div class="p-4 border-t border-slate-700/50 text-center text-xs text-slate-500">
+            Powered by LangChain & OpenAI
+        </div>
+    </aside>
 
-    <script
-      src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"
-      integrity="sha384-YvpcrYf0tY3lHB60NNkmXc5s9fDVZLESaAA55NDzOxhy9GkcIdslK1eN7N6jIeHz"
-      crossorigin="anonymous"
-    ></script>
+    <!-- Main Chat Area -->
+    <main class="flex-1 flex flex-col relative bg-slate-900">
+        <!-- Mobile Header -->
+        <header class="md:hidden glass-panel border-b p-4 flex items-center justify-between z-20">
+            <div class="flex items-center">
+                <i class="fa-solid fa-hat-chef text-xl text-emerald-400 mr-2"></i>
+                <h1 class="text-lg font-bold">AI Chef</h1>
+            </div>
+            <button class="text-slate-300 hover:text-white">
+                <i class="fa-solid fa-bars text-xl"></i>
+            </button>
+        </header>
+
+        <!-- Chat History Container -->
+        <div id="chat-container" class="flex-1 overflow-y-auto p-4 md:p-8 flex flex-col gap-6">
+            
+            <!-- Welcome Message (AI) -->
+            <div class="flex max-w-3xl items-start gap-4 animate-fade-in-up">
+                <div class="w-10 h-10 rounded-full bg-emerald-500/20 flex items-center justify-center shrink-0 border border-emerald-500/30 text-emerald-400">
+                    <i class="fa-solid fa-robot"></i>
+                </div>
+                <div class="bg-slate-800 border border-slate-700 rounded-2xl p-5 shadow-sm text-slate-200">
+                    <p class="mb-3">Bonjour! I am your AI Chef Assistant. 👨‍🍳</p>
+                    <p>Tell me what ingredients you have (you can even upload a picture of your fridge!), and I'll guide you step-by-step to a delicious meal.</p>
+                </div>
+            </div>
+
+            <!-- HTMX target for new messages -->
+            <div id="chat-messages" class="flex flex-col gap-6"></div>
+            
+            <!-- Loading indicator (hidden by default) -->
+            <div id="loading-indicator" class="htmx-indicator flex items-center gap-3 text-slate-400 text-sm max-w-3xl">
+                <div class="w-10 h-10 rounded-full bg-slate-800 flex items-center justify-center shrink-0 border border-slate-700">
+                    <i class="fa-solid fa-circle-notch fa-spin"></i>
+                </div>
+                <span>Chef is thinking...</span>
+            </div>
+        </div>
+
+        <!-- Input Area -->
+        <div class="p-4 md:p-6 glass-panel border-t">
+            <form id="chat-form" class="max-w-4xl mx-auto relative flex items-end gap-2"
+                  hx-post="/chat/" 
+                  hx-target="#chat-messages" 
+                  hx-swap="beforeend"
+                  hx-indicator="#loading-indicator"
+                  enctype="multipart/form-data">
+                
+                {% csrf_token %}
+                
+                <div class="relative flex-1 bg-slate-800 border border-slate-600 rounded-2xl shadow-inner overflow-hidden transition-all focus-within:border-emerald-500 focus-within:ring-1 focus-within:ring-emerald-500">
+                    
+                    <!-- Image Preview Area (hidden by default) -->
+                    <div id="image-preview-container" class="hidden px-4 pt-3 pb-1 border-b border-slate-700 flex gap-2 overflow-x-auto">
+                        <!-- Preview injected here via JS -->
+                    </div>
+
+                    <textarea name="message" rows="1" 
+                              class="w-full bg-transparent border-0 text-slate-100 placeholder-slate-400 px-4 py-3 focus:ring-0 resize-none max-h-32 min-h-[52px]" 
+                              placeholder="Type ingredients or paste an image... (e.g. chicken, rice, garlic)"
+                              oninput="this.style.height = ''; this.style.height = Math.min(this.scrollHeight, 128) + 'px'"></textarea>
+                    
+                    <!-- Upload Button inside input -->
+                    <div class="absolute bottom-2 right-2 flex items-center gap-1 text-slate-400">
+                        <label class="cursor-pointer hover:text-emerald-400 transition-colors p-2 rounded-lg hover:bg-slate-700">
+                            <i class="fa-solid fa-image"></i>
+                            <input type="file" name="image" class="hidden" accept="image/*" onchange="previewImage(this)">
+                        </label>
+                    </div>
+                </div>
+
+                <button type="submit" class="bg-emerald-500 hover:bg-emerald-400 text-slate-900 rounded-xl w-12 h-12 flex items-center justify-center shrink-0 transition-all shadow-lg hover:shadow-emerald-500/25">
+                    <i class="fa-solid fa-paper-plane text-lg"></i>
+                </button>
+            </form>
+        </div>
+    </main>
+
     <script>
-      function getCookie(name) {
-        const m = `; ${document.cookie}`.split(`; ${name}=`);
-        if (m.length === 2) return m.pop().split(";").shift();
-        return null;
-      }
-
-      const ing = document.getElementById("ing");
-      const go = document.getElementById("go");
-      const loading = document.getElementById("loading");
-      const cards = document.getElementById("cards");
-      const alertWrap = document.getElementById("alert-wrap");
-
-      function setAlert(type, text) {
-        if (!text) {
-          alertWrap.innerHTML = "";
-          return;
-        }
-        alertWrap.innerHTML = `<div class="alert alert-${type} text-center" role="alert">${text}</div>`;
-      }
-
-      function clearCards() {
-        cards.innerHTML = "";
-      }
-
-      function renderOne(meal) {
-        const ingRows = (meal.ingredients || [])
-          .map(
-            (i) => `
-        <tr>
-          <td class="ps-0">${(i && i.name) || ""}</td>
-          <td class="text-end pe-0">
-            <span class="badge ${String(i && i.status) === "missing" ? "text-bg-warning" : "text-bg-success"}">
-              ${(i && i.status) || ""}
-            </span>
-          </td>
-        </tr>`
-          )
-          .join("");
-
-        const steps = (meal.instructions || [])
-          .map(
-            (s, idx) =>
-              `<li class="mb-1"><span class="text-secondary me-1">${idx + 1}.</span>${s}</li>`
-          )
-          .join("");
-
-        return `
-      <div class="col-12 col-lg-6">
-        <div class="card h-100 rounded-4">
-          <div class="card-body">
-            <h2 class="h5 card-title mb-3">${(meal && meal.name) || "Meal"}</h2>
-            <p class="small text-secondary mb-3">
-              <span class="me-3"><strong>Time</strong> ${Number(meal.cooking_time) || 0} min</span>
-              <span><strong>Servings</strong> ${Number(meal.servings) || 0}</span>
-            </p>
-            <h3 class="h6 text-uppercase text-secondary mb-2">Ingredients</h3>
-            <table class="table table-sm table-borderless small mb-4">
-              <tbody>${ingRows || '<tr><td class="ps-0 text-muted">—</td></tr>'}</tbody>
-            </table>
-            <h3 class="h6 text-uppercase text-secondary mb-2">Instructions</h3>
-            <ol class="list-unstyled small mb-0 ps-0">${steps || "<li class='text-muted'>—</li>"}</ol>
-          </div>
-        </div>
-      </div>`;
-      }
-
-      go.onclick = async function () {
-        const ingredients = ing.value.trim();
-        setAlert("", "");
-        clearCards();
-        if (!ingredients) {
-          setAlert("warning", "Add at least one ingredient.");
-          return;
-        }
-        go.disabled = true;
-        loading.textContent = "Your chef is thinking… This may take a few seconds.";
-
-        try {
-          const res = await fetch("", {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              "X-CSRFToken": getCookie("csrftoken") || document.querySelector("[name=csrfmiddlewaretoken]").value,
-            },
-            body: JSON.stringify({ ingredients }),
-          });
-          const raw = await res.text();
-          if (!res.ok) {
-            let err = "Something went wrong.";
-            try {
-              const o = JSON.parse(raw);
-              if (o && o.error) err = o.error;
-            } catch (_) {
-              if (raw) err = raw;
+        // Simple JS for image preview
+        function previewImage(input) {
+            const container = document.getElementById('image-preview-container');
+            if (input.files && input.files[0]) {
+                const reader = new FileReader();
+                reader.onload = function(e) {
+                    container.innerHTML = `
+                        <div class="relative group inline-block">
+                            <img src="${e.target.result}" class="h-16 w-16 object-cover rounded-md border border-slate-600">
+                            <button type="button" class="absolute -top-2 -right-2 bg-red-500 text-white rounded-full w-5 h-5 flex items-center justify-center text-xs opacity-0 group-hover:opacity-100 transition-opacity" onclick="clearImage()">
+                                <i class="fa-solid fa-xmark"></i>
+                            </button>
+                        </div>
+                    `;
+                    container.classList.remove('hidden');
+                }
+                reader.readAsDataURL(input.files[0]);
             }
-            setAlert("danger", err);
-            return;
-          }
-          const data = JSON.parse(raw);
-          if (!Array.isArray(data) || !data.length) {
-            setAlert("info", "No meals returned. Try more ingredients.");
-            return;
-          }
-          loading.textContent = "";
-          cards.innerHTML = data.map(renderOne).join("");
-        } catch (e) {
-          setAlert("danger", "Could not reach the server. Check your connection.");
-        } finally {
-          go.disabled = false;
-          loading.textContent = "";
         }
-      };
+
+        function clearImage() {
+            const input = document.querySelector('input[type="file"]');
+            input.value = '';
+            const container = document.getElementById('image-preview-container');
+            container.innerHTML = '';
+            container.classList.add('hidden');
+        }
+
+        // Clear textarea after HTMX request
+        document.body.addEventListener('htmx:afterRequest', function(evt) {
+            if(evt.detail.successful) {
+                const textarea = document.querySelector('textarea[name="message"]');
+                textarea.value = '';
+                textarea.style.height = '52px';
+                clearImage();
+                // Scroll to bottom
+                const container = document.getElementById('chat-container');
+                container.scrollTop = container.scrollHeight;
+            }
+        });
     </script>
-  </body>
+</body>
 </html>

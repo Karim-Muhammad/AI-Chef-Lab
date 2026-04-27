@@ -1,0 +1,26 @@
+<!-- User Message -->
+<div class="flex justify-end mb-6 animate-fade-in-up">
+    <div class="flex max-w-3xl items-start gap-4 flex-row-reverse">
+        <div class="w-10 h-10 rounded-full bg-slate-700 flex items-center justify-center shrink-0 border border-slate-600 text-slate-300">
+            <i class="fa-solid fa-user"></i>
+        </div>
+        <div class="bg-emerald-600 text-white rounded-2xl p-4 shadow-sm">
+            {% if has_image %}
+            <div class="text-xs text-emerald-200 mb-1"><i class="fa-solid fa-image"></i> Attached Image</div>
+            {% endif %}
+            {% if user_message %}
+            <p>{{ user_message }}</p>
+            {% endif %}
+        </div>
+    </div>
+</div>
+
+<!-- AI Message -->
+<div class="flex max-w-3xl items-start gap-4 mb-6 animate-fade-in-up">
+    <div class="w-10 h-10 rounded-full bg-emerald-500/20 flex items-center justify-center shrink-0 border border-emerald-500/30 text-emerald-400">
+        <i class="fa-solid fa-robot"></i>
+    </div>
+    <div class="bg-slate-800 border border-slate-700 rounded-2xl p-5 shadow-sm text-slate-200">
+        {{ ai_message|linebreaks }}
+    </div>
+</div>
