@@ -1,0 +1,4 @@
+Title: Introduction to Machine Learning | Author: Ethan Hart | Year: 2021 | Genre: AI
+Title: Data Structures in Python | Author: Sara Miles | Year: 2019 | Genre: CS
+Title: Deep Learning Fundamentals | Author: James Tao | Year: 2022 | Genre: AI
+Title: Operating Systems Design | Author: Lisa Chen | Year: 2020 | Genre: CS
